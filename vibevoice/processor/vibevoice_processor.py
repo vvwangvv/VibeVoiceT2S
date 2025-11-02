@@ -1,7 +1,10 @@
+import json
 import math
 import os
+import random
 import re
 import warnings
+from json.decoder import JSONDecodeError
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 import numpy as np
@@ -23,8 +26,23 @@ from .vibevoice_tokenizer_processor import AudioNormalizer
 
 logger = logging.get_logger(__name__)
 
-DEFAULT_SYSTEM_PROMPT_FOR_GENERATION = " Transform the text provided by various speakers into speech output, utilizing the distinct voice of each respective speaker.\n"
+DEFAULT_SYSTEM_PROMPT_FOR_GENERATION = " Transform the text into speech output, utilizing the speech description.\n"
 DEFAULT_SYSTEM_PROMPT_FOR_UNDERSTANDING = " Transform the speech provided by various speakers into text output, recognizing the distinct voice of each respective speaker.\n"
+
+
+def _load_desc(entry):
+    path, offset, size = entry.split(":")
+    offset, size = int(offset), int(size)
+
+    with open(path, "rb") as f:
+        f.seek(offset)
+        item_bytes = f.read(size)
+        item = item_bytes.decode("utf-8")
+    item = json.loads(item)["text"]
+    if isinstance(item, list):
+        item = random.choice(item)
+
+    return item
 
 
 class VibeVoiceProcessor:
@@ -196,12 +214,14 @@ class VibeVoiceProcessor:
         text: Optional[
             Union[str, List[str], TextInput, PreTokenizedInput, List[TextInput], List[PreTokenizedInput]]
         ] = None,
+        speaker_desc: Optional[
+            Union[str, List[str], TextInput, PreTokenizedInput, List[TextInput], List[PreTokenizedInput]]
+        ] = None,
         audio: Optional[Union[np.ndarray, str, List[Union[np.ndarray, str]]]] = None,
         voice_samples: Optional[Union[List[Union[str, np.ndarray]], List[List[Union[str, np.ndarray]]]]] = None,
         task: Optional[Union[str, List[str]]] = None,
         padding: Union[bool, str, PaddingStrategy] = True,
         truncation: Union[bool, str, TruncationStrategy] = False,
-        max_length: Optional[int] = None,
         return_tensors: Optional[Union[str, TensorType]] = None,
         return_attention_mask: bool = True,
         **kwargs,
@@ -216,6 +236,12 @@ class VibeVoiceProcessor:
                 - A list of script strings for batch processing
                 - A path to a .json or .txt file
                 - A list of paths
+            speaker_desc (`str`, `List[str]`, `TextInput`, `PreTokenizedInput`, `List[TextInput]`, `List[PreTokenizedInput]`, *optional*):
+                Description(s) of the speaker(s) for each script. Can be:
+                - A single description string
+                - A list of description strings for batch processing
+                - A path to a .json or .txt file
+                - A list of paths
             audio (`str`, `np.ndarray`, `List[Union[str, np.ndarray]]`, *optional*):
                 Audio inputs for each script. Can be:
                 - A single audio input for a single script
@@ -228,8 +254,6 @@ class VibeVoiceProcessor:
                 Whether to pad sequences to the same length
             truncation (`bool`, `str` or `TruncationStrategy`, defaults to `False`):
                 Whether to truncate sequences
-            max_length (`int`, *optional*):
-                Maximum length of the returned sequences
             return_tensors (`str` or `TensorType`, *optional*):
                 If set, will return tensors of a particular framework
             return_attention_mask (`bool`, defaults to `True`):
@@ -244,13 +268,13 @@ class VibeVoiceProcessor:
                 - **speech_input_mask** -- Boolean masks indicating speech token positions
         """
         # Handle single vs batch input
-        if isinstance(text, str) or (isinstance(text, list) and len(text) > 0 and not isinstance(text[0], str)):
+        if not isinstance(text, list) and not isinstance(audio, list):
             # Single input
-            texts, audios, tasks = [text], [audio], [task]
+            texts, audios, speaker_descs, tasks = [text], [audio], [speaker_desc], [task]
             is_batched = False
         else:
             # Batch input
-            texts, audios, tasks = text, audio, task
+            texts, audios, speaker_descs, tasks = text, audio, speaker_desc, task
             is_batched = True
 
         # Handle voice samples
@@ -266,30 +290,18 @@ class VibeVoiceProcessor:
 
         # Process each input
         all_encodings = []
-        for text_input, audio_input, voice_input, task in zip(texts, audios, voice_samples_list, tasks):
-            script = None
-            if isinstance(text_input, str):
-                # Check if it's a file path
-                if text_input.endswith(".json") and os.path.exists(text_input):
-                    script = self._convert_json_to_script(text_input)
-                elif text_input.endswith(".txt") and os.path.exists(text_input):
-                    script = self._convert_text_input_to_script(text_input)
-                else:
-                    # Assume it's the script content directly
-                    script = text_input
+        for text_input, audio_input, voice_input, speaker_desc, task in zip(
+            texts, audios, voice_samples_list, speaker_descs, tasks
+        ):
 
-            if script is None:
-                raise ValueError(f"Could not process input text_input: {text_input}")
-            text_input = self._parse_script(script)
-            if voice_input is not None:
-                voice_input = [(speaker, input_) for (speaker, _), input_ in zip(text_input, voice_input)]
-            else:
-                voice_input = None
+            voice_input = None
 
-            if task == "generation":
-                encoding = self._process_single_for_generation(text_input, voice_input)
-            else:
-                encoding = self._process_single_for_understanding(audio_input, voice_input)
+            assert task == "generation"
+            try:
+                speaker_desc = _load_desc(speaker_desc)
+            except:
+                raise ValueError(f"Failed to load speaker description from {speaker_desc}")
+            encoding = self._process_single_for_generation(text_input, speaker_desc, voice_input)
             all_encodings.append(encoding)
 
         # Combine batch
@@ -297,7 +309,6 @@ class VibeVoiceProcessor:
             all_encodings,
             padding=padding,
             truncation=truncation,
-            max_length=max_length,
             return_tensors=return_tensors,
             return_attention_mask=return_attention_mask,
         )
@@ -305,13 +316,13 @@ class VibeVoiceProcessor:
 
     def _process_single_for_generation(
         self,
-        # text: Union[str, TextInput],
-        parsed_lines: Tuple[str, str],
+        text_input: Tuple[str, str],
+        speaker_desc: Optional[
+            Union[str, List[str], TextInput, PreTokenizedInput, List[TextInput], List[PreTokenizedInput]]
+        ] = None,
         voice_samples: Optional[List[Union[str, np.ndarray]]] = None,
     ) -> Dict[str, Any]:
         """Process a single podcast script."""
-        # Determine if text is a file path or direct script
-        all_speakers = list(set(speaker_id for speaker_id, _ in parsed_lines))
 
         # Create system prompt
         # system_tokens = self.tokenizer.encode(self.system_prompt, add_special_tokens=False)
@@ -327,16 +338,20 @@ class VibeVoiceProcessor:
         full_tokens = system_tokens + voice_tokens
         speech_input_mask = [False] * len(system_tokens) + voice_speech_masks
 
+        description_tokens = self.tokenizer.encode(f"Description: {speaker_desc}\n", add_special_tokens=False)
+        full_tokens += description_tokens
+        speech_input_mask += [False] * len(description_tokens)
+
+        full_tokens += [self.tokenizer.text_start_id]
+        speech_input_mask += [False]
+
         # Add text input section
         full_tokens += self.tokenizer.encode(" Text input:\n", add_special_tokens=False)
         speech_input_mask += [False] * len(self.tokenizer.encode(" Text input:\n", add_special_tokens=False))
 
-        for speaker_id, speaker_text in parsed_lines:
-            speaker_text_tokens = self.tokenizer.encode(
-                f" Speaker {speaker_id}:{speaker_text}\n", add_special_tokens=False
-            )
-            full_tokens += speaker_text_tokens
-            speech_input_mask += [False] * len(speaker_text_tokens)
+        speaker_text_tokens = self.tokenizer.encode(f"{text_input}\n", add_special_tokens=False)
+        full_tokens += speaker_text_tokens
+        speech_input_mask += [False] * len(speaker_text_tokens)
 
         # Add speech output section
         full_tokens += self.tokenizer.encode(" Speech output:\n", add_special_tokens=False) + [
@@ -348,52 +363,6 @@ class VibeVoiceProcessor:
             "input_ids": full_tokens,
             "speech_inputs": voice_speech_inputs if voice_speech_inputs else None,
             "speech_input_mask": speech_input_mask,
-            "parsed_script": parsed_lines,
-            "all_speakers": all_speakers,
-        }
-
-    def _process_single_for_understanding(
-        self,
-        audio: Union[str, AudioInput],
-        voice_samples: Optional[List[Tuple[str, Union[str, np.ndarray]]]] = None,
-    ) -> Dict[str, Any]:
-        """Process a single podcast script."""
-        all_speakers = list(set(speaker_id for speaker_id, _ in voice_samples)) if voice_samples else None
-
-        # Create system prompt
-        # system_tokens = self.tokenizer.encode(self.system_prompt, add_special_tokens=False)
-        system_tokens = self.tokenizer.encode(self.system_prompt_for_understanding)
-
-        # Process voice samples if provided
-        if voice_samples:
-            voice_tokens, voice_speech_inputs, voice_speech_masks = self._create_voice_prompt(voice_samples)
-        else:
-            voice_tokens, voice_speech_inputs, voice_speech_masks = [], [], []
-
-        # Build full token sequence
-        full_tokens = system_tokens + voice_tokens
-        speech_input_mask = [False] * len(system_tokens) + voice_speech_masks
-
-        # Add text input section
-        full_tokens += self.tokenizer.encode(" Speech input:\n", add_special_tokens=False)
-        speech_input_mask += [False] * len(self.tokenizer.encode(" Speech input:\n", add_special_tokens=False))
-
-        speech_tokens, wav, speech_mask = self.prepare_speech_input(audio)
-        full_tokens += speech_tokens
-        speech_input_mask += speech_mask
-
-        # Add speech output section
-        full_tokens += self.tokenizer.encode(" Text output:\n", add_special_tokens=False) + [
-            self.tokenizer.text_start_id
-        ]
-        speech_input_mask += [False] * (len(self.tokenizer.encode(" Text output:\n", add_special_tokens=False)) + 1)
-
-        return {
-            "input_ids": full_tokens,
-            "speech_inputs": voice_speech_inputs + [wav],
-            "speech_input_mask": speech_input_mask,
-            "parsed_script": None,
-            "all_speakers": all_speakers,
         }
 
     def _batch_encode(
@@ -401,7 +370,6 @@ class VibeVoiceProcessor:
         encodings: List[Dict[str, Any]],
         padding: Union[bool, str, PaddingStrategy] = True,
         truncation: Union[bool, str, TruncationStrategy] = False,
-        max_length: Optional[int] = None,
         return_tensors: Optional[Union[str, TensorType]] = None,
         return_attention_mask: bool = True,
     ) -> BatchEncoding:
@@ -420,12 +388,7 @@ class VibeVoiceProcessor:
 
         # Apply padding to input_ids
         if padding_strategy != PaddingStrategy.DO_NOT_PAD:
-            if padding_strategy == PaddingStrategy.LONGEST:
-                max_len = max(len(ids) for ids in input_ids_list)
-            elif padding_strategy == PaddingStrategy.MAX_LENGTH and max_length is not None:
-                max_len = max_length
-            else:
-                max_len = max(len(ids) for ids in input_ids_list)
+            max_len = max(len(ids) for ids in input_ids_list)
 
             # Pad sequences
             padded_input_ids = []
@@ -490,10 +453,6 @@ class VibeVoiceProcessor:
             batch_encoding["speech_tensors"] = None
             batch_encoding["speech_masks"] = None
 
-        # Add metadata
-        batch_encoding["parsed_scripts"] = [enc["parsed_script"] for enc in encodings]
-        batch_encoding["all_speakers_list"] = [enc["all_speakers"] for enc in encodings]
-
         return batch_encoding
 
     def _create_voice_prompt(
@@ -509,8 +468,9 @@ class VibeVoiceProcessor:
         voice_speech_inputs = []
         voice_speech_masks = [False] * len(voice_full_tokens)
 
+        # FIXME: Currently, we assume one sample per speaker
         for speaker_id, speaker_audio in speaker_samples:
-            prefix_tokens = self.tokenizer.encode(f" Speaker {speaker_id}:", add_special_tokens=False)
+            prefix_tokens = self.tokenizer.encode(f" Speaker:", add_special_tokens=False)
             speaker_tokens, wav, speaker_speech_masks = self.prepare_speech_input(speaker_audio)
 
             vae_input_mask = [False] * len(prefix_tokens) + speaker_speech_masks

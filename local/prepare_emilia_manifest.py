@@ -26,7 +26,8 @@ if __name__ == "__main__":
             item = json.loads(line)
             new_item = {
                 "text": f"Speaker {item['speaker']}: {item['text']}",
+                "desc": f"Speaker {item['speaker']}: {item['description']}",
                 "audio": item["wav"],
-                "task": "generation",
+                "speaker": item["speaker"],
             }
             fout.write(json.dumps(new_item, ensure_ascii=False) + "\n")
