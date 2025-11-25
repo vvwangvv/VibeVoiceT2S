@@ -40,6 +40,7 @@ def _load_desc(entry):
         item = item_bytes.decode("utf-8")
     item = json.loads(item)["text"]
     if isinstance(item, list):
+        # item = item[0]
         item = random.choice(item)
 
     return item
@@ -300,7 +301,8 @@ class VibeVoiceProcessor:
             try:
                 speaker_desc = _load_desc(speaker_desc)
             except:
-                raise ValueError(f"Failed to load speaker description from {speaker_desc}")
+                pass
+                # raise ValueError(f"Failed to load speaker description from {speaker_desc}")
             encoding = self._process_single_for_generation(text_input, speaker_desc, voice_input)
             all_encodings.append(encoding)
 

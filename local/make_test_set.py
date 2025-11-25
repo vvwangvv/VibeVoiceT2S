@@ -43,7 +43,7 @@ if __name__ == "__main__":
         "--data",
         type=Path,
         required=True,
-        help="path to train.jsonl",
+        help="path to test.jsonl",
     )
     parser.add_argument(
         "-n",

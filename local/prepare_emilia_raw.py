@@ -47,6 +47,8 @@ if __name__ == "__main__":
                 utt2spk = load_scp(wav_scp.parent / "utt2spk")
 
                 for utt in utt2wav:
+                    if utt not in utt2desc:
+                        continue
                     item = {
                         "id": utt,
                         "audio": utt2wav[utt],

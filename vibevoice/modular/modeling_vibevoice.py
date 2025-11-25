@@ -361,7 +361,6 @@ class VibeVoiceForConditionalGeneration(VibeVoicePreTrainedModel):
 
         x = self.get_input_embeddings()(input_ids)
 
-        breakpoint()
         diffusion_speech_target = None
         x[semantic_input_mask | acoustic_input_mask] = 0
         if acoustic_speech is not None:
