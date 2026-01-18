@@ -15,18 +15,41 @@ jobs = 10
 MAX_ITEMS_IN_QUEUE = 100_000
 
 
-def _load_desc(entry):
-    path, offset, size = entry.split(":")
-    offset, size = int(offset), int(size)
+def _load_desc_attrs_mode(desc: dict, min_attrs=1, max_attrs=5):
+    text = ""
+    attrs = list(desc["attrs"].keys())
+    for attr in attrs:
+        if attr == "age":
+            age_min, age_max = desc["attrs"][attr]
+            age = age_min
+            text += f"{attr}:{age}"
+        elif attr == "gender":
+            text += f"{attr}:{desc['attrs'][attr]}"
+        elif attr == "voice_condition":
+            voice_conditions = desc["attrs"][attr]
+            text += f"{attr}:{','.join(voice_conditions)}"
+        text += "\n"
+    return text
 
-    with open(path, "rb") as f:
-        f.seek(offset)
-        item_bytes = f.read(size)
-        item = item_bytes.decode("utf-8")
-    desc = json.loads(item)["text"]
-    if isinstance(desc, list):
-        desc = max(desc, key=len)
-    return desc
+
+def _load_desc(entry, min_attrs=1, max_attrs=5):
+    return entry
+    if isinstance(entry, dict):
+        text = _load_desc_attrs_mode(entry, min_attrs=min_attrs, max_attrs=max_attrs)
+    elif isinstance(entry, str):
+        if ":" in entry and len(entry.split(":")) == 3:
+            path, offset, size = entry.split(":")
+            offset, size = int(offset), int(size)
+
+            with open(path, "rb") as f:
+                f.seek(offset)
+                item_bytes = f.read(size)
+                item = item_bytes.decode("utf-8")
+            item = json.loads(item)
+            text = _load_desc_attrs_mode(item, min_attrs=min_attrs, max_attrs=max_attrs)
+        else:
+            text = entry
+    return text
 
 
 def process_item(item):

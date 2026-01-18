@@ -143,6 +143,14 @@ class DataArguments:
             "help": "Probability to drop conditioning voice prompt during training (0.0 keep always, 1.0 drop always)."
         },
     )
+    speaker_min_attrs: int = field(
+        default=1,
+        metadata={"help": "Minimum number of speaker attributes to include when using 'attr' speaker prompt mode."},
+    )
+    speaker_max_attrs: int = field(
+        default=100,
+        metadata={"help": "Maximum number of speaker attributes to include when using 'attr' speaker prompt mode."},
+    )
 
 
 @dataclass
@@ -478,6 +486,8 @@ def main() -> None:
         processor=processor,
         speech_compress_ratio=speech_compress_ratio,
         voice_prompt_drop_rate=data_args.voice_prompt_drop_rate,
+        speaker_min_attrs=data_args.speaker_min_attrs,
+        speaker_max_attrs=data_args.speaker_max_attrs,
     )
 
     ema_cb = EmaCallback(attr_path="model.prediction_head", decay=0.999, device="cpu")
@@ -507,4 +517,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    main()
     main()

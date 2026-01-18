@@ -30,20 +30,50 @@ DEFAULT_SYSTEM_PROMPT_FOR_GENERATION = " Transform the text into speech output, 
 DEFAULT_SYSTEM_PROMPT_FOR_UNDERSTANDING = " Transform the speech provided by various speakers into text output, recognizing the distinct voice of each respective speaker.\n"
 
 
-def _load_desc(entry):
-    path, offset, size = entry.split(":")
-    offset, size = int(offset), int(size)
+def _load_desc_attrs_mode(desc: dict, min_attrs=1, max_attrs=5):
+    text = ""
+    attrs = list(desc["attrs"].keys())
+    attrs = [attr for attr in attrs if desc["attrs"][attr]]
+    min_attrs = min(min_attrs, len(attrs))
+    max_attrs = min(max_attrs, len(attrs))
+    n_attrs = random.randint(min_attrs, max_attrs)
+    attrs = random.sample(attrs, n_attrs)
+    for attr in attrs:
+        if attr == "age":
+            age_min, age_max = desc["attrs"][attr]
+            age = random.randint(age_min, age_max)
+            text += f"{attr}:{age}"
+        elif attr == "gender":
+            text += f"{attr}:{desc['attrs'][attr]}"
+        elif attr == "voice_condition":
+            voice_conditions = desc["attrs"][attr]
+            n_voice_conditions = random.randint(1, len(voice_conditions))
+            voice_conditions = random.sample(voice_conditions, k=n_voice_conditions)
+            text += f"{attr}:{','.join(voice_conditions)}"
+        text += "\n"
+    return text
 
-    with open(path, "rb") as f:
-        f.seek(offset)
-        item_bytes = f.read(size)
-        item = item_bytes.decode("utf-8")
-    item = json.loads(item)["text"]
-    if isinstance(item, list):
-        # item = item[0]
-        item = random.choice(item)
 
-    return item
+def _load_desc(entry, min_attrs=1, max_attrs=5):
+    if isinstance(entry, dict):
+        text = _load_desc_attrs_mode(entry, min_attrs=min_attrs, max_attrs=max_attrs)
+    elif isinstance(entry, str):
+        if ":" in entry and len(entry.split(":")) == 3 and "\n" not in entry:
+            try:
+                path, offset, size = entry.split(":")
+                offset, size = int(offset), int(size)
+
+                with open(path, "rb") as f:
+                    f.seek(offset)
+                    item_bytes = f.read(size)
+                    item = item_bytes.decode("utf-8")
+                item = json.loads(item)
+                text = _load_desc_attrs_mode(item, min_attrs=min_attrs, max_attrs=max_attrs)
+            except:
+                text = entry
+        else:
+            text = entry
+    return text
 
 
 class VibeVoiceProcessor:
@@ -225,6 +255,8 @@ class VibeVoiceProcessor:
         truncation: Union[bool, str, TruncationStrategy] = False,
         return_tensors: Optional[Union[str, TensorType]] = None,
         return_attention_mask: bool = True,
+        speaker_min_attrs: int = 1,
+        speaker_max_attrs: int = 5,
         **kwargs,
     ) -> BatchEncoding:
         """
@@ -298,11 +330,8 @@ class VibeVoiceProcessor:
             voice_input = None
 
             assert task == "generation"
-            try:
-                speaker_desc = _load_desc(speaker_desc)
-            except:
-                pass
-                # raise ValueError(f"Failed to load speaker description from {speaker_desc}")
+            speaker_desc = _load_desc(speaker_desc, min_attrs=speaker_min_attrs, max_attrs=speaker_max_attrs)
+            # raise ValueError(f"Failed to load speaker description from {speaker_desc}")
             encoding = self._process_single_for_generation(text_input, speaker_desc, voice_input)
             all_encodings.append(encoding)
 

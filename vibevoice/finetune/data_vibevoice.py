@@ -218,6 +218,8 @@ class VibeVoiceCollator:
     audio_field: str = "audio"
     voice_prompts_field: str = "voice_prompts"
     voice_prompt_drop_rate: float = 0.0
+    speaker_min_attrs: int = 1
+    speaker_max_attrs: int = 5
 
     def __call__(self, features: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
         sample_input_ids: List[List[int]] = []
@@ -232,7 +234,7 @@ class VibeVoiceCollator:
 
         for ex in features:
             text: str = ex.get(self.text_field, "")
-            speaker_desc: str = ex.get(self.speaker_desc_field, "")
+            speaker_desc: str | Dict[str, str] = ex.get(self.speaker_desc_field, "")
             voice_prompts: Optional[List[Union[str, np.ndarray, torch.Tensor]]] = ex.get(self.voice_prompts_field)
             audio: Union[str, np.ndarray, torch.Tensor, Dict[str, Any]] = ex.get(self.audio_field)
             generation_task_prob: float = ex.get("generation_task_prob", 1.0)
@@ -251,6 +253,8 @@ class VibeVoiceCollator:
                 padding=False,
                 truncation=False,
                 return_tensors="pt",
+                speaker_min_attrs=self.speaker_min_attrs,
+                speaker_max_attrs=self.speaker_max_attrs,
             )
 
             ids = proc["input_ids"][0].tolist()
